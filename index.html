@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>町中華 QRモバイルオーダー</title>
+<script src="https://jsdelivr.net"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif; }
+  body { background: #f4f4f6; color: #333; }
+  
+  /* 客用スマホ画面 */
+  .customer-view { max-width: 480px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column; }
+  .header { background: #c62828; color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
+  .header h1 { font-size: 17px; }
+  .badge { background: #fff; color: #c62828; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; }
+  
+  .menu-grid { padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; align-content: start; padding-bottom: 90px; }
+  .card { border: 1px solid #e0e0e0; border-radius: 10px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
+  .card-img { height: 100px; background: #ffecb3; display: flex; align-items: center; justify-content: center; font-size: 44px; position: relative; }
+  .card-num { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,0.65); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+  .card-body { padding: 10px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+  .card-title { font-size: 14px; font-weight: bold; }
+  .card-price { font-size: 14px; color: #c62828; font-weight: bold; margin: 4px 0 8px; }
+  .qty-box { display: flex; align-items: center; justify-content: space-between; background: #f5f5f5; border-radius: 6px; padding: 3px; }
+  .qty-btn { width: 32px; height: 32px; border: none; background: #fff; border-radius: 4px; font-size: 18px; font-weight: bold; cursor: pointer; }
+  .qty-num { font-size: 15px; font-weight: bold; }
+
+  .footer-bar { position: fixed; bottom: 0; left: 0; right: 0; max-width: 480px; margin: 0 auto; background: #fff; border-top: 1px solid #ddd; padding: 12px 16px; box-shadow: 0 -2px 10px rgba(0,0,0,0.08); }
+  .sum-row { display: flex; justify-content: space-between; font-size: 15px; font-weight: bold; margin-bottom: 8px; }
+  .submit-btn { width: 100%; padding: 14px; background: #c62828; color: #fff; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+  .submit-btn:disabled { background: #ccc; }
+
+  /* 厨房モニター画面 */
+  .kitchen-view { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  .k-header { background: #222; color: #fff; padding: 14px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .k-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .ticket { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 3px 10px rgba(0,0,0,0.12); border-top: 6px solid #c62828; }
+  .ticket.done { opacity: 0.5; border-top-color: #888; }
+  .t-top { display: flex; justify-content: space-between; font-size: 20px; font-weight: bold; border-bottom: 2px solid #eee; padding-bottom: 8px; margin-bottom: 8px; }
+  .t-time { font-size: 14px; color: #d32f2f; font-weight: bold; margin-bottom: 10px; }
+  .t-item { padding: 8px 0; border-bottom: 1px dashed #ddd; }
+  .t-cn { font-size: 22px; font-weight: bold; color: #000; }
+  .t-jp { font-size: 13px; color: #555; }
+  .done-btn { width: 100%; margin-top: 12px; padding: 10px; background: #2e7d32; color: #fff; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; }
+  .ticket.done .done-btn { background: #757575; }
+</style>
+</head>
+<body>
+
+<div id="app">読み込み中...</div>
+
+<script>
+  // ▼▼▼ sb_publishable_-twuYva-ojQmDBnP0S_A4g_FuFzpEHB▼▼▼
+  const SUPABASE_URL = "https://dfkubgvtynmjdlvekyib.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_-twuYva-ojQmDBnP0S_A4g_FuFzpEHB";
+  // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+
+  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode"); // ?mode=kitchen なら厨房画面
+  const tableNum = params.get("table") || "1";
+
+  let menus = [];
+  let cart = {};
+
+  // 通知音を鳴らす関数
+  function playBeep() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+  }
+
+  // ==================== 客用画面 ====================
+  async function initCustomer() {
+    const { data } = await supabase.from("menus").select("*").order("id");
+    menus = data || [];
+    renderCustomer();
+  }
+
+  function renderCustomer() {
+    let totalQty = 0, totalPrice = 0;
+    Object.entries(cart).forEach(([id, q]) => {
+      const m = menus.find(x => x.id === id);
+      if (m) { totalQty += q; totalPrice += m.price * q; }
+    });
+
+    document.getElementById("app").innerHTML = `
+      <div class="customer-view">
+        <div class="header">
+          <h1>🏮 町中華 ご注文画面</h1>
+          <span class="badge">卓番: ${tableNum}番</span>
+        </div>
+        <div class="menu-grid">
+          ${menus.map(m => `
+            <div class="card">
+              <div class="card-img"><span class="card-num">#${m.id}</span>${m.icon}</div>
+              <div class="card-body">
+                <div>
+                  <div class="card-title">${m.jp_name}</div>
+                  <div class="card-price">¥${m.price.toLocaleString()}</div>
+                </div>
+                <div class="qty-box">
+                  <button class="qty-btn" onclick="changeQty('${m.id}', -1)">－</button>
+                  <span class="qty-num">${cart[m.id] || 0}</span>
+                  <button class="qty-btn" onclick="changeQty('${m.id}', 1)">＋</button>
+                </div>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        <div class="footer-bar">
+          <div class="sum-row">
+            <span>合計: ${totalQty}点</span>
+            <span>¥${totalPrice.toLocaleString()}</span>
+          </div>
+          <button class="submit-btn" ${totalQty === 0 ? "disabled" : ""} onclick="sendOrder(${totalPrice})">
+            注文を確定する
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  window.changeQty = (id, delta) => {
+    cart[id] = Math.max(0, (cart[id] || 0) + delta);
+    if (cart[id] === 0) delete cart[id];
+    renderCustomer();
+  };
+
+  window.sendOrder = async (totalPrice) => {
+    const items = Object.entries(cart).map(([id, qty]) => {
+      const m = menus.find(x => x.id === id);
+      return { id: m.id, jp: m.jp_name, cn: m.cn_name, price: m.price, qty };
+    });
+
+    // 本日の注文数を数えて連番(#001〜)を作る
+    const today = new Date().toISOString().slice(0, 10);
+    const { count } = await supabase.from("orders").select("*", { count: "exact", head: true }).gte("created_at", today);
+    const orderNum = "#" + String((count || 0) + 1).padStart(3, "0");
+
+    const { error } = await supabase.from("orders").insert({
+      order_num: orderNum,
+      table_num: tableNum,
+      items,
+      total_price: totalPrice
+    });
+
+    if (!error) {
+      alert(`注文を受け付けました！\n注文番号: ${orderNum}\nそのままお待ちください。`);
+      cart = {};
+      renderCustomer();
+    } else {
+      alert("送信エラー: " + error.message);
+    }
+  };
+
+  // ==================== 厨房モニター画面 ====================
+  async function initKitchen() {
+    await loadOrders();
+    // リアルタイムで新規注文を監視
+    supabase.channel("orders-channel")
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
+        playBeep();
+        loadOrders();
+      })
+      .subscribe();
+  }
+
+  async function loadOrders() {
+    const { data } = await supabase.from("orders").select("*").order("id", { ascending: false }).limit(30);
+    const orders = data || [];
+    document.getElementById("app").innerHTML = `
+      <div class="kitchen-view">
+        <div class="k-header">
+          <h2>👨‍🍳 厨房オーダーモニター（リアルタイム受信）</h2>
+          <button onclick="playBeep()" style="padding:6px 12px;border-radius:4px;border:none;cursor:pointer;">🔔 音テスト</button>
+        </div>
+        <div class="k-grid">
+          ${orders.map(o => {
+            const time = new Date(o.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+            const isDone = o.status === "done";
+            return `
+              <div class="ticket ${isDone ? "done" : ""}">
+                <div class="t-top">
+                  <span>${o.order_num}</span>
+                  <span>卓番: ${o.table_num}番</span>
+                </div>
+                <div class="t-time">注文時間: ${time}</div>
+                ${o.items.map(i => `
+                  <div class="t-item">
+                    <div class="t-cn">[${i.id}] ${i.cn} × ${i.qty}</div>
+                    <div class="t-jp">${i.jp}</div>
+                  </div>
+                `).join("")}
+                <button class="done-btn" onclick="toggleDone(${o.id}, '${o.status}')">
+                  ${isDone ? "提供済（元に戻す）" : "調理・提供完了にする"}
+                </button>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  window.toggleDone = async (id, current) => {
+    const next = current === "done" ? "pending" : "done";
+    await supabase.from("orders").update({ status: next }).eq("id", id);
+    loadOrders();
+  };
+
+  // 起動切り替え
+  if (mode === "kitchen") {
+    initKitchen();
+  } else {
+    initCustomer();
+  }
+</script>
+</body>
+</html>
